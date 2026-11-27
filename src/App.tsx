@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Minus, Moon, Pin, PinOff, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, Minus, Moon, Pin, PinOff, RefreshCw, Settings, Sun } from 'lucide-react';
 import { TimerPanel } from './components/TimerPanel';
 import { TodoPanel } from './components/TodoPanel';
 import { SettingsView } from './components/SettingsView';
@@ -32,6 +32,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [view, setView] = useState<'main' | 'settings'>('main');
   const [finishedBanner, setFinishedBanner] = useState<TimerFinishedPayload | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
@@ -42,6 +43,22 @@ export default function App() {
     const list = await api.listTodos();
     setTodos(list);
   }, []);
+
+  const triggerSilentSync = useCallback(
+    async (cfg: AppSettings) => {
+      if (!cfg.syncEnabled || !cfg.syncUrl.trim() || !cfg.syncToken.trim()) return;
+      setSyncing(true);
+      try {
+        await api.syncNow();
+        await refreshTodos();
+      } catch {
+        // Silent background sync: keep local-first UX uninterrupted offline
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [refreshTodos],
+  );
 
   useEffect(() => {
     let active = true;
@@ -55,12 +72,15 @@ export default function App() {
       setSnapshot(snap);
       setTodos(list);
       setSettings(cfg);
+      if (cfg.syncEnabled && cfg.syncUrl.trim() && cfg.syncToken.trim()) {
+        triggerSilentSync(cfg);
+      }
     })();
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [triggerSilentSync]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -72,6 +92,7 @@ export default function App() {
   useEffect(() => {
     let unlistenTick: (() => void) | undefined;
     let unlistenFinished: (() => void) | undefined;
+    let unlistenSynced: (() => void) | undefined;
 
     (async () => {
       unlistenTick = await api.onTimerTick((nextSnap) => {
@@ -83,14 +104,19 @@ export default function App() {
           playChime('finish');
         }
         refreshTodos();
+        triggerSilentSync(settings);
+      });
+      unlistenSynced = await api.onTodosSynced(() => {
+        refreshTodos();
       });
     })();
 
     return () => {
       unlistenTick?.();
       unlistenFinished?.();
+      unlistenSynced?.();
     };
-  }, [settings.soundEnabled, refreshTodos]);
+  }, [settings, refreshTodos, triggerSilentSync]);
 
   const handleStart = async () => {
     setFinishedBanner(null);
@@ -122,17 +148,20 @@ export default function App() {
   const handleAddTodo = async (title: string) => {
     await api.addTodo(title);
     await refreshTodos();
+    triggerSilentSync(settings);
   };
 
   const handleToggleTodo = async (id: string) => {
     await api.toggleTodo(id);
     await refreshTodos();
+    triggerSilentSync(settings);
   };
 
   const handleDeleteTodo = async (id: string) => {
     await api.deleteTodo(id);
     await refreshTodos();
     setSnapshot(await api.getTimerState());
+    triggerSilentSync(settings);
   };
 
   const handleSelectActiveTodo = async (id: string | null) => {
@@ -148,6 +177,7 @@ export default function App() {
     await refreshTodos();
     setSnapshot(await api.getTimerState());
     setFinishedBanner(null);
+    triggerSilentSync(settings);
   };
 
   const handleUpdateSettings = async (next: AppSettings) => {
@@ -195,6 +225,20 @@ export default function App() {
         </div>
 
         <div className="header-actions">
+          {settings.syncEnabled && (
+            <button
+              id="quick-sync-btn"
+              type="button"
+              className="icon-btn"
+              title="立即同步 Cloudflare D1"
+              aria-label="立即同步"
+              disabled={syncing}
+              onClick={() => triggerSilentSync(settings)}
+            >
+              <RefreshCw size={13} className={syncing ? 'spin' : ''} />
+            </button>
+          )}
+
           <button
             id="pin-window-btn"
             type="button"
@@ -245,7 +289,11 @@ export default function App() {
 
       <main className="main-content">
         {view === 'settings' ? (
-          <SettingsView settings={settings} onChange={handleUpdateSettings} />
+          <SettingsView
+            settings={settings}
+            onChange={handleUpdateSettings}
+            onSyncComplete={() => refreshTodos()}
+          />
         ) : (
           <>
             <TimerPanel

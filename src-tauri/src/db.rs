@@ -267,4 +267,111 @@ impl Database {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn list_dirty_todos(&self) -> Result<Vec<TodoItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, provider, title, completed, pomodoros_done, created_at, updated_at, deleted_at, dirty
+                 FROM todos
+                 WHERE dirty = 1",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(TodoItem {
+                    id: row.get(0)?,
+                    provider: row.get(1)?,
+                    title: row.get(2)?,
+                    completed: row.get::<_, i64>(3)? != 0,
+                    pomodoros_done: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    deleted_at: row.get(7)?,
+                    dirty: row.get::<_, i64>(8)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(items)
+    }
+
+    pub fn mark_todos_synced(&self, items: &[TodoItem]) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        for item in items {
+            // Only clear dirty flag if the row wasn't edited again while the network request was in flight
+            conn.execute(
+                "UPDATE todos SET dirty = 0 WHERE id = ?1 AND updated_at <= ?2",
+                params![item.id, item.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn upsert_remote_todos(&self, items: &[TodoItem]) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut applied = 0usize;
+        for item in items {
+            let changed = conn
+                .execute(
+                    "INSERT INTO todos (id, provider, title, completed, pomodoros_done, created_at, updated_at, deleted_at, dirty)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                     ON CONFLICT(id) DO UPDATE SET
+                       provider = excluded.provider,
+                       title = excluded.title,
+                       completed = excluded.completed,
+                       pomodoros_done = excluded.pomodoros_done,
+                       updated_at = excluded.updated_at,
+                       deleted_at = excluded.deleted_at,
+                       dirty = 0
+                     WHERE excluded.updated_at >= todos.updated_at",
+                    params![
+                        item.id,
+                        item.provider,
+                        item.title,
+                        if item.completed { 1 } else { 0 },
+                        item.pomodoros_done,
+                        item.created_at,
+                        item.updated_at,
+                        item.deleted_at,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            applied += changed;
+        }
+        Ok(applied)
+    }
+
+    pub fn get_last_sync_at(&self) -> i64 {
+        let conn = match self.conn.lock() {
+            Ok(c) => c,
+            Err(_) => return 0,
+        };
+        conn.query_row(
+            "SELECT value FROM kv_settings WHERE key = 'd1_last_sync_at'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None)
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0)
+    }
+
+    pub fn set_last_sync_at(&self, ts: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO kv_settings (key, value) VALUES ('d1_last_sync_at', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![ts.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }

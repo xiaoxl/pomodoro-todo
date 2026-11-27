@@ -900,6 +900,75 @@ body {
   color: var(--text-secondary);
 }
 
+.sync-fields {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.sync-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sync-input {
+  height: 31px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sync-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+
+.sync-actions {
+  display: flex;
+  gap: 6px;
+  padding: 9px 12px;
+}
+
+.sync-status {
+  padding: 0 12px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.sync-status.ok {
+  color: var(--accent-short);
+}
+
+.sync-status.err {
+  color: var(--accent-focus);
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes fadeSlideIn {
   from {
     opacity: 0;

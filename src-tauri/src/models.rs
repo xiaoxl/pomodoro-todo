@@ -27,7 +27,7 @@ pub enum TimerStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub focus_minutes: u32,
     pub short_break_minutes: u32,
@@ -39,6 +39,9 @@ pub struct AppSettings {
     pub notifications_enabled: bool,
     pub popup_on_finish: bool,
     pub theme: String, // "system" | "light" | "dark"
+    pub sync_enabled: bool,
+    pub sync_url: String,
+    pub sync_token: String,
 }
 
 impl Default for AppSettings {
@@ -54,8 +57,20 @@ impl Default for AppSettings {
             notifications_enabled: true,
             popup_on_finish: true,
             theme: "system".to_string(),
+            sync_enabled: false,
+            sync_url: String::new(),
+            sync_token: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub pushed: usize,
+    pub pulled: usize,
+    pub synced_at: i64,
+    pub message: String,
 }
 
 impl AppSettings {

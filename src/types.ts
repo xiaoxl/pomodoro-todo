@@ -13,6 +13,16 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   popupOnFinish: boolean;
   theme: ThemePreference;
+  syncEnabled: boolean;
+  syncUrl: string;
+  syncToken: string;
+}
+
+export interface SyncResult {
+  pushed: number;
+  pulled: number;
+  syncedAt: number;
+  message: string;
 }
 
 export interface TimerSnapshot {
@@ -58,4 +68,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationsEnabled: true,
   popupOnFinish: true,
   theme: 'system',
+  syncEnabled: false,
+  syncUrl: '',
+  syncToken: '',
 };

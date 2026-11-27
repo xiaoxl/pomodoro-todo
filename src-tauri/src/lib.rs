@@ -10,7 +10,8 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_positioner::{Position, WindowExt};
 
 use crate::db::Database;
-use crate::models::{AppSettings, TimerMode, TimerSnapshot, TodoItem};
+use crate::models::{AppSettings, SyncResult, TimerMode, TimerSnapshot, TodoItem};
+use crate::sync::{spawn_auto_sync_loop, sync_with_d1, test_d1_connection};
 use crate::timer::{spawn_timer_loop, AppState};
 use crate::tray::{setup_tray, update_tray_tooltip};
 
@@ -125,6 +126,20 @@ fn update_settings(
     state.update_settings(&app, settings)
 }
 
+#[tauri::command]
+async fn sync_now(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<SyncResult, String> {
+    let settings = state.get_settings();
+    sync_with_d1(&app, &state, &settings).await
+}
+
+#[tauri::command]
+async fn test_sync_connection(url: String, token: String) -> Result<String, String> {
+    test_d1_connection(&url, &token).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -143,6 +158,7 @@ pub fn run() {
             app.manage(Arc::clone(&state));
             setup_tray(app.handle(), Arc::clone(&state))?;
             spawn_timer_loop(app.handle().clone(), Arc::clone(&state));
+            spawn_auto_sync_loop(app.handle().clone(), Arc::clone(&state));
 
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
@@ -187,6 +203,8 @@ pub fn run() {
             delete_todo,
             get_settings,
             update_settings,
+            sync_now,
+            test_sync_connection,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FocusTray");

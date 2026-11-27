@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type SyncResult,
   type TimerFinishedPayload,
   type TimerMode,
   type TimerSnapshot,
@@ -284,6 +285,70 @@ class BrowserFallbackEngine {
     this.finishListeners.add(cb);
     return () => this.finishListeners.delete(cb);
   }
+
+  async testSyncConnection(url: string, token: string): Promise<string> {
+    const base = url.trim().replace(/\/+$/, '');
+    if (!base) throw new Error('请先填写 Cloudflare Worker 地址');
+    if (!token.trim()) throw new Error('请先填写访问密钥 (SYNC_TOKEN)');
+    const resp = await fetch(`${base}/health`, {
+      headers: { Authorization: `Bearer ${token.trim()}` },
+    });
+    if (resp.status === 401) throw new Error('鉴权失败：SYNC_TOKEN 不正确');
+    if (!resp.ok) throw new Error(`服务端返回错误状态码: ${resp.status}`);
+    const data = (await resp.json()) as { ok?: boolean; totalTodos?: number };
+    return `连接成功！云端 D1 当前共有 ${data.totalTodos ?? 0} 条任务记录`;
+  }
+
+  async syncNow(): Promise<SyncResult> {
+    const base = this.settings.syncUrl.trim().replace(/\/+$/, '');
+    const token = this.settings.syncToken.trim();
+    if (!base) throw new Error('请先填写 Cloudflare Worker 地址');
+    if (!token) throw new Error('请先填写访问密钥 (SYNC_TOKEN)');
+
+    const since = Number(localStorage.getItem('focustray_last_sync_at') || '0');
+    const dirty = this.todos.filter((t) => t.dirty);
+
+    const resp = await fetch(`${base}/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ since, changes: dirty }),
+    });
+    if (resp.status === 401) throw new Error('同步失败：SYNC_TOKEN 不正确');
+    if (!resp.ok) throw new Error(`同步失败 (${resp.status})`);
+
+    const data = (await resp.json()) as {
+      serverTime: number;
+      pushedCount: number;
+      pulled: TodoItem[];
+    };
+
+    dirty.forEach((d) => {
+      const local = this.todos.find((t) => t.id === d.id);
+      if (local && local.updatedAt <= d.updatedAt) local.dirty = false;
+    });
+
+    for (const remote of data.pulled || []) {
+      const idx = this.todos.findIndex((t) => t.id === remote.id);
+      if (idx === -1) {
+        this.todos.push({ ...remote, dirty: false });
+      } else if (remote.updatedAt >= this.todos[idx].updatedAt) {
+        this.todos[idx] = { ...remote, dirty: false };
+      }
+    }
+
+    this.persistTodos();
+    localStorage.setItem('focustray_last_sync_at', String(data.serverTime));
+
+    return {
+      pushed: data.pushedCount,
+      pulled: (data.pulled || []).length,
+      syncedAt: data.serverTime,
+      message: `已同步：上传 ${data.pushedCount} 条，拉取 ${(data.pulled || []).length} 条`,
+    };
+  }
 }
 
 let fallback: BrowserFallbackEngine | null = null;
@@ -349,6 +414,14 @@ export const api = {
       ? invoke('update_settings', { settings })
       : Promise.resolve(getFallback().updateSettings(settings)),
 
+  syncNow: (): Promise<SyncResult> =>
+    isTauriRuntime() ? invoke('sync_now') : getFallback().syncNow(),
+
+  testSyncConnection: (url: string, token: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke('test_sync_connection', { url, token })
+      : getFallback().testSyncConnection(url, token),
+
   onTimerTick: async (cb: (snap: TimerSnapshot) => void): Promise<UnlistenFn> => {
     if (isTauriRuntime()) {
       return listen<TimerSnapshot>('timer:tick', (event) => cb(event.payload));
@@ -361,5 +434,12 @@ export const api = {
       return listen<TimerFinishedPayload>('timer:finished', (event) => cb(event.payload));
     }
     return getFallback().onFinished(cb);
+  },
+
+  onTodosSynced: async (cb: (result: SyncResult) => void): Promise<UnlistenFn> => {
+    if (isTauriRuntime()) {
+      return listen<SyncResult>('todos:synced', (event) => cb(event.payload));
+    }
+    return () => {};
   },
 };

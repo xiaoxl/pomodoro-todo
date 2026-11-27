@@ -1,13 +1,19 @@
+import { useState } from 'react';
 import { Volume2 } from 'lucide-react';
-import type { AppSettings, ThemePreference } from '../types';
+import type { AppSettings, SyncResult, ThemePreference } from '../types';
 import { playChime } from '../lib/sound';
+import { api } from '../lib/bridge';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
+  onSyncComplete: (result: SyncResult) => void;
 }
 
-export function SettingsView({ settings, onChange }: SettingsViewProps) {
+export function SettingsView({ settings, onChange, onSyncComplete }: SettingsViewProps) {
+  const [busy, setBusy] = useState<'test' | 'sync' | null>(null);
+  const [syncNotice, setSyncNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
@@ -20,6 +26,33 @@ export function SettingsView({ settings, onChange }: SettingsViewProps) {
   ) => {
     const nextVal = Math.max(min, Math.min(max, settings[key] + delta));
     update(key, nextVal);
+  };
+
+  const handleTest = async () => {
+    setBusy('test');
+    setSyncNotice(null);
+    try {
+      const msg = await api.testSyncConnection(settings.syncUrl, settings.syncToken);
+      setSyncNotice({ kind: 'ok', text: msg });
+    } catch (err) {
+      setSyncNotice({ kind: 'err', text: String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setBusy('sync');
+    setSyncNotice(null);
+    try {
+      const result = await api.syncNow();
+      setSyncNotice({ kind: 'ok', text: result.message });
+      onSyncComplete(result);
+    } catch (err) {
+      setSyncNotice({ kind: 'err', text: String(err) });
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -217,13 +250,75 @@ export function SettingsView({ settings, onChange }: SettingsViewProps) {
       </div>
 
       <div className="settings-group">
-        <div className="settings-group-title">数据与未来同步</div>
+        <div className="settings-group-title">Cloudflare D1 云同步</div>
         <div className="settings-card">
-          <div className="sync-note">
-            当前使用本地 <strong>SQLite</strong> 存储（0 延迟、断网可用），数据表已预留{' '}
-            <code>UUID / updated_at / deleted_at / dirty</code>{' '}
-            字段，后续可直接接入 Cloudflare D1 或 Google Tasks。
+          <div className="setting-row">
+            <div>
+              <div>启用多端自动同步</div>
+              <div className="setting-hint">Win11 / Android / iPhone 共享同一 D1 库</div>
+            </div>
+            <button
+              id="sync-enabled-switch"
+              type="button"
+              role="switch"
+              aria-checked={settings.syncEnabled}
+              className={`switch-btn ${settings.syncEnabled ? 'checked' : ''}`}
+              onClick={() => update('syncEnabled', !settings.syncEnabled)}
+            />
           </div>
+
+          <div className="sync-fields">
+            <label className="sync-field-label">
+              <span>Worker 地址</span>
+              <input
+                id="sync-url-input"
+                type="url"
+                className="sync-input"
+                placeholder="https://focustray-sync.your-name.workers.dev"
+                value={settings.syncUrl}
+                onChange={(e) => update('syncUrl', e.target.value)}
+              />
+            </label>
+
+            <label className="sync-field-label">
+              <span>访问密钥 (SYNC_TOKEN)</span>
+              <input
+                id="sync-token-input"
+                type="password"
+                className="sync-input"
+                placeholder="你在 Wrangler 设置的 SYNC_TOKEN"
+                value={settings.syncToken}
+                onChange={(e) => update('syncToken', e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="sync-actions">
+            <button
+              id="sync-test-btn"
+              type="button"
+              className="btn-mini"
+              disabled={busy !== null}
+              onClick={handleTest}
+            >
+              {busy === 'test' ? '测试中…' : '测试连接'}
+            </button>
+            <button
+              id="sync-now-btn"
+              type="button"
+              className="btn-mini accent"
+              disabled={busy !== null}
+              onClick={handleSyncNow}
+            >
+              {busy === 'sync' ? '同步中…' : '立即同步'}
+            </button>
+          </div>
+
+          {syncNotice && (
+            <div className={`sync-status ${syncNotice.kind}`} role="status">
+              {syncNotice.text}
+            </div>
+          )}
         </div>
       </div>
     </div>

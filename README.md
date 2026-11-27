@@ -26,3 +26,26 @@ npm run tauri build
 ```
 
 也可以直接推送到 GitHub，通过内置的 `.github/workflows/build-windows.yml` 自动在云端构建 Windows 安装包并下载。
+
+## 部署 Cloudflare Workers + D1 云同步（免费、永不休眠）
+
+`sync-worker/` 目录内置了完整的云同步服务端，支持 Win11 / Android / iPhone 三端共用：
+
+```bash
+cd sync-worker
+npm install
+
+# 1. 创建免费 D1 数据库（把输出的 database_id 填入 sync-worker/wrangler.toml）
+npx wrangler d1 create focustray-db
+
+# 2. 初始化表结构
+npm run db:init:remote
+
+# 3. 设置个人访问密钥（自定义一串高强度密码）
+npx wrangler secret put SYNC_TOKEN
+
+# 4. 部署 Worker
+npm run deploy
+```
+
+部署完成后，打开 FocusTray 的 **偏好设置 → Cloudflare D1 云同步**，填入 Worker 地址和 `SYNC_TOKEN`，点击「测试连接」并开启自动同步即可。
